@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Intercomunicador Web Bluetooth</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        padding: 20px;
+        background-color: #f4f4f9;
+      }
+
+      .card {
+        background: white;
+        padding: 20px;
+        margin-bottom: 20px;
+        border-radius: 8px;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+      }
+
+      select,
+      button {
+        width: 100%;
+        padding: 10px;
+        margin-top: 10px;
+        border-radius: 5px;
+      }
+
+      button {
+        background-color: #007bff;
+        color: white;
+        border: none;
+        font-weight: bold;
+        cursor: pointer;
+      }
+
+      button:disabled {
+        background-color: #ccc;
+      }
+
+      .danger {
+        background-color: #dc3545;
+      }
+    </style>
+    <script type="text/javascript" src="./index.js" defer=""></script>
+    <link rel="stylesheet" href="./index.css">
+  </head>
+
+  <body>
+
+    <h2>Intercomunicador JS</h2>
+    <p>Conecte os dois fones Bluetooth antes de iniciar.</p>
+
+    <div class="card">
+      <h3>Pessoa A (Fone 1)</h3>
+      <label>Microfone:</label>
+      <select id="micA"></select>
+      <label>Alto-falante (Onde vai escutar o Fone 2):</label>
+      <select id="speakerA"></select>
+    </div>
+
+    <div class="card">
+      <h3>Pessoa B (Fone 2)</h3>
+      <label>Microfone:</label>
+      <select id="micB"></select>
+      <label>Alto-falante (Onde vai escutar o Fone 1):</label>
+      <select id="speakerB"></select>
+    </div>
+
+    <button id="btnStart" onclick="iniciarIntercom()">Iniciar Comunicação</button>
+    <button id="btnStop" class="danger" onclick="pararTudo()" style="display:none;">Parar Tudo</button>
+
+    <audio id="audioElementA" autoplay=""></audio>
+    <audio id="audioElementB" autoplay=""></audio>
+
+    <script>
+      // Pede permissão de áudio logo de cara para liberar a lista de dispositivos com nomes reais
+      navigator.mediaDevices.getUserMedia({
+        audio: true
+      }).then(stream => {
+        listarDispositivos();
+        // Para o stream inicial logo em seguida, só queríamos a permissão
+        stream.getTracks().forEach(track => track.stop());
+      }).catch(err => alert("Você precisa permitir o uso do microfone!"));
+
+      async function listarDispositivos() {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const micA = document.getElementById('micA');
+        const micB = document.getElementById('micB');
+        const speakerA = document.getElementById('speakerA');
+        const speakerB = document.getElementById('speakerB');
+
+        // Limpa as listas
+        micA.innerHTML = micB.innerHTML = speakerA.innerHTML = speakerB.innerHTML = '';
+
+        devices.forEach(device => {
+          const option = document.createElement('option');
+          option.value = device.deviceId;
+          option.text = device.label || `Dispositivo ${device.deviceId.substring(0, 5)}...`;
+
+          if (device.kind === 'audioinput') {
+            micA.appendChild(option.cloneNode(true));
+            micB.appendChild(option.cloneNode(true));
+          } else if (device.kind === 'audiooutput') {
+            speakerA.appendChild(option.cloneNode(true));
+            speakerB.appendChild(option.cloneNode(true));
+          }
+        });
+      }
+
+      let streamA, streamB;
+
+      async function iniciarIntercom() {
+        const idMicA = document.getElementById('micA').value;
+        const idSpeakerA = document.getElementById('speakerA').value;
+        const idMicB = document.getElementById('micB').value;
+        const idSpeakerB = document.getElementById('speakerB').value;
+
+        if (!idMicA || !idSpeakerA || !idMicB || !idSpeakerB) {
+          alert("Selecione todos os microfones e alto-falantes primeiro!");
+          return;
+        }
+
+        try {
+          // 1. Captura o áudio do Microfone A
+          streamA = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: {
+                exact: idMicA
+              }
+            }
+          });
+          const audioPlayerB = document.getElementById('audioElementB');
+          audioPlayerB.srcObject = streamA; // Joga o som do Mic A para o Player B
+
+          // Força o Player B a sair no Alto-falante B (Requer suporte a setSinkId)
+          if (typeof audioPlayerB.setSinkId !== 'undefined') {
+            await audioPlayerB.setSinkId(idSpeakerB);
+          } else {
+            console.warn("Seu navegador não suporta roteamento de saída de áudio (setSinkId).");
+          }
+
+          // 2. Captura o áudio do Microfone B
+          streamB = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: {
+                exact: idMicB
+              }
+            }
+          });
+          const audioPlayerA = document.getElementById('audioElementA');
+          audioPlayerA.srcObject = streamB; // Joga o som do Mic B para o Player A
+
+          // Força o Player A a sair no Alto-falante A
+          if (typeof audioPlayerA.setSinkId !== 'undefined') {
+            await audioPlayerA.setSinkId(idSpeakerA);
+          }
+
+          // Troca os botões
+          document.getElementById('btnStart').style.display = 'none';
+          document.getElementById('btnStop').style.display = 'block';
+
+        } catch (err) {
+          console.error("Erro ao iniciar áudio: ", err);
+          alert("Erro ao conectar os áudios. Verifique o console.");
+        }
+      }
+
+      function pararTudo() {
+        if (streamA) streamA.getTracks().forEach(track => track.stop());
+        if (streamB) streamB.getTracks().forEach(track => track.stop());
+
+        document.getElementById('audioElementA').srcObject = null;
+        document.getElementById('audioElementB').srcObject = null;
+
+        document.getElementById('btnStart').style.display = 'block';
+        document.getElementById('btnStop').style.display = 'none';
+      }
+    </script>
+
+  </body>
+
+</html>
